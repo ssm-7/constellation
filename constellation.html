@@ -1,0 +1,376 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Stellarium Sky Map - Complete Catalog</title>
+    <script src="https://cdn.jsdelivr.net/npm/@tailwindcss/browser@4"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+    <style>
+        body { 
+            margin: 0; 
+            overflow: hidden; 
+            background: linear-gradient(to top, #ca7d73 0%, #644565 15%, #24294a 35%, #0b0f23 70%, #030408 100%);
+            font-family: sans-serif; 
+        }
+        canvas { display: block; }
+    </style>
+</head>
+<body class="relative w-screen h-screen select-none text-white">
+
+    <div id="canvas-container" class="w-full h-full absolute inset-0 z-0"></div>
+
+    <div class="absolute inset-0 pointer-events-none z-10 flex flex-col justify-between p-6">
+        <header class="text-center md:text-left">
+            <h1 class="text-2xl font-light tracking-widest text-slate-100 drop-shadow-md">
+                STELLARIUM <span class="font-medium text-rose-400">AYU</span>
+            </h1>
+            <p class="text-[10px] text-slate-300 mt-1 uppercase tracking-widest">Click on any bright constellation node to inspect it</p>
+        </header>
+
+        <div id="info-panel" class="pointer-events-auto max-w-sm w-full bg-slate-950/90 backdrop-blur-xl border border-white/10 rounded-2xl p-6 transition-all duration-500 ease-out opacity-0 translate-y-10 self-center md:self-end shadow-2xl">
+            <button id="close-btn" class="absolute top-4 right-4 text-slate-400 hover:text-white transition-colors cursor-pointer">✕</button>
+            <div id="panel-content"></div>
+        </div>
+
+        <footer class="text-center text-xs text-slate-400/80 font-light tracking-wide drop-shadow">
+            Drag to pan the sky map • Scroll to zoom • Select any major constellation star
+        </footer>
+    </div>
+
+    <script>
+        const constellationData = {
+            ursaMajor: { name: "Ursa Major (Big Dipper)", info: "The Great Bear constellation, used for navigating toward Polaris.", color: "#e2f1ff" },
+            ursaMinor: { name: "Ursa Minor (Little Dipper)", info: "Contains Polaris, the North Star, anchoring the sky's rotation.", color: "#d1fff7" },
+            orion: { name: "Orion (The Hunter)", info: "Striking equatorial constellation famed for its bright belt and nebulae.", color: "#ffffff" },
+            cassiopeia: { name: "Cassiopeia (The Queen)", info: "The iconic, bright 'W' shaped stellar alignment in the northern sky.", color: "#fef08a" },
+            cygnus: { name: "Cygnus (The Northern Cross)", info: "A brilliant cross layout flying straight along the cosmic plane.", color: "#fed7aa" },
+            pegasus: { name: "Pegasus (The Great Square)", info: "A massive, distinct celestial square dominating the autumn horizon.", color: "#e0f2fe" },
+            leo: { name: "Leo (The Lion)", info: "A proud zodiac constellation anchored by the blue-white supergiant star Regulus.", color: "#fbcfe8" },
+            taurus: { name: "Taurus (The Bull)", info: "Features the fiery red giant star Aldebaran and the Pleiades cluster.", color: "#fed7aa" },
+            gemini: { name: "Gemini (The Twins)", info: "Marked by the twin bright stars Castor and Pollux side-by-side.", color: "#d1fff7" },
+            perseus: { name: "Perseus (The Hero)", info: "A sweeping branch of stars neighboring Cassiopeia in the Milky Way band.", color: "#e2f1ff" },
+            andromeda: { name: "Andromeda (The Princess)", info: "A long arc of stars branching off Pegasus, hosting our neighbor galaxy.", color: "#fbcfe8" },
+            cepheus: { name: "Cepheus (The King)", info: "A house-shaped northern constellation near the celestial pole.", color: "#e0f2fe" },
+            bootes: { name: "Boötes (The Herdsman)", info: "A kite-shaped pattern anchored by Arcturus, the brightest northern star.", color: "#ffffff" },
+            heartAyu: { name: "My heart ayu", info: "The brightest custom singularity cluster in this universe, radiating an absolute and permanent warmth.", color: "#ff4b72", isCustom: true }
+        };
+
+        let scene, camera, renderer, controls, raycaster, mouse;
+        let constellationGroups = {};
+        let starObjects = [];
+
+        function createSharpStarTexture() {
+            const canvas = document.createElement('canvas');
+            canvas.width = 64; canvas.height = 64;
+            const ctx = canvas.getContext('2d');
+            
+            const gradient = ctx.createRadialGradient(32, 32, 0, 32, 32, 16);
+            gradient.addColorStop(0, 'rgba(255, 255, 255, 1)');
+            gradient.addColorStop(0.2, 'rgba(245, 250, 255, 0.9)');
+            gradient.addColorStop(0.6, 'rgba(215, 235, 255, 0.25)');
+            gradient.addColorStop(1, 'rgba(0, 0, 0, 0)');
+            ctx.fillStyle = gradient; ctx.fillRect(0, 0, 64, 64);
+            
+            ctx.strokeStyle = 'rgba(255, 255, 255, 0.45)';
+            ctx.lineWidth = 1.5;
+            ctx.beginPath();
+            ctx.moveTo(32, 6); ctx.lineTo(32, 58);
+            ctx.moveTo(6, 32); ctx.lineTo(58, 32);
+            ctx.stroke();
+
+            return new THREE.CanvasTexture(canvas);
+        }
+
+        const starTexture = createSharpStarTexture();
+
+        init();
+        animate();
+
+        function init() {
+            const container = document.getElementById('canvas-container');
+            scene = new THREE.Scene();
+
+            camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 1, 1000);
+            camera.position.set(0, 5, 85);
+
+            renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+            renderer.setSize(window.innerWidth, window.innerHeight);
+            renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+            container.appendChild(renderer.domElement);
+
+            controls = new THREE.OrbitControls(camera, renderer.domElement);
+            controls.enableDamping = true;
+            controls.dampingFactor = 0.05;
+            controls.maxDistance = 140;
+            controls.minDistance = 30;
+
+            generateBackgroundStars(5000);
+
+            // --- ALL ASKED CONSTELLATIONS DISTRIBUTED TO FILL THE NIGHT SKY VIEW ---
+            buildConstellation('ursaMajor', [
+                [18, 24, -10], [26, 26, -14], [27, 18, -12], [19, 16, -8], // Bowl
+                [18, 24, -10], [11, 20, -8], [5, 22, -10], [-3, 18, -12]   // Handle
+            ]);
+
+            buildConstellation('ursaMinor', [
+                [-5, 34, -15], [-2, 31, -13], [0, 28, -11], [-4, 26, -12], 
+                [-8, 27, -14], [-7, 30, -15], [-5, 34, -15]
+            ]);
+
+            buildConstellation('orion', [
+                [-32, -4, -5], [-23, -2, -2],   // Shoulders
+                [-29, -10, -4], [-27.5, -9.7, -4], [-26, -9.4, -4], // Belt
+                [-30, -17, -6], [-22, -18, -3]  // Feet
+            ]);
+
+            buildConstellation('cassiopeia', [
+                [-26, 24, -15], [-20, 27, -18], [-15, 22, -16], [-10, 26, -19], [-4, 21, -14]
+            ]);
+
+            buildConstellation('cygnus', [
+                [5, -2, -12], [13, 1, -10], [21, 4, -8], 
+                [10, 7, -11], [13, 1, -10], [16, -5, -9]
+            ]);
+
+            buildConstellation('pegasus', [
+                [26, -12, -8], [38, -10, -12], [36, -22, -14], [24, -24, -10], [26, -12, -8]
+            ]);
+
+            buildConstellation('leo', [
+                [-5, -20, -5], [2, -18, -7], [5, -26, -9], [-2, -29, -6], 
+                [-8, -26, -4], [-5, -20, -5]
+            ]);
+
+            buildConstellation('taurus', [
+                [-42, -6, -8], [-38, -10, -10], [-34, -12, -9], [-36, -18, -11], [-44, -14, -10]
+            ]);
+
+            buildConstellation('gemini', [
+                [-18, -12, -10], [-13, -10, -8], [-15, -22, -12], [-10, -20, -10],
+                [-18, -12, -10], [-22, -15, -11]
+            ]);
+
+            buildConstellation('perseus', [
+                [-35, 16, -14], [-30, 20, -16], [-24, 15, -13], [-21, 10, -11], [-26, 7, -12]
+            ]);
+
+            buildConstellation('andromeda', [
+                [18, -4, -14], [11, 4, -15], [3, 10, -13], [-2, 14, -12]
+            ]);
+
+            buildConstellation('cepheus', [
+                [-14, 38, -20], [-8, 42, -22], [0, 39, -19], [-3, 31, -16], [-12, 32, -18], [-14, 38, -20]
+            ]);
+
+            buildConstellation('bootes', [
+                [34, 18, -12], [38, 26, -14], [34, 32, -16], [28, 28, -13], [28, 20, -10], [34, 18, -12]
+            ]);
+
+            buildHeartConstellation();
+
+            raycaster = new THREE.Raycaster();
+            raycaster.params.Points.threshold = 1.4;
+            mouse = new THREE.Vector2();
+
+            window.addEventListener('resize', onWindowResize);
+            window.addEventListener('click', onDocumentClick);
+            document.getElementById('close-btn').addEventListener('click', hidePanel);
+        }
+
+        function generateBackgroundStars(count) {
+            const geo = new THREE.BufferGeometry();
+            const pos = new Float32Array(count * 3);
+
+            for (let i = 0; i < count; i++) {
+                const u = Math.random(); const v = Math.random();
+                const theta = u * 2.0 * Math.PI; const phi = Math.acos(2.0 * v - 1.0);
+                const radius = 190 + Math.random() * 40;
+
+                pos[i * 3] = radius * Math.sin(phi) * Math.cos(theta);
+                pos[i * 3 + 1] = radius * Math.sin(phi) * Math.sin(theta);
+                pos[i * 3 + 2] = radius * Math.cos(phi);
+            }
+
+            geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+            const mat = new THREE.PointsMaterial({
+                color: 0xffffff,
+                size: 0.95,
+                transparent: true,
+                opacity: 0.8,
+                blending: THREE.AdditiveBlending
+            });
+            scene.add(new THREE.Points(geo, mat));
+        }
+
+        function buildConstellation(id) {
+            const data = constellationData[id];
+            const group = new THREE.Group();
+            const points = arguments[1].map(c => new THREE.Vector3(c[0], c[1], c[2]));
+
+            points.forEach(pos => {
+                const starGeo = new THREE.BufferGeometry().setFromPoints([pos]);
+                const starMat = new THREE.PointsMaterial({
+                    color: new THREE.Color(data.color),
+                    size: 6.5, 
+                    map: starTexture,
+                    transparent: true,
+                    opacity: 1.0,
+                    blending: THREE.AdditiveBlending,
+                    depthWrite: false
+                });
+                const starPoint = new THREE.Points(starGeo, starMat);
+                starPoint.userData = { constellationId: id };
+                group.add(starPoint);
+                starObjects.push(starPoint);
+            });
+
+            const lineMat = new THREE.LineBasicMaterial({
+                color: new THREE.Color(data.color),
+                transparent: true,
+                opacity: 0.32, 
+                blending: THREE.AdditiveBlending
+            });
+            const lineGeo = new THREE.BufferGeometry().setFromPoints(points);
+            group.add(new THREE.Line(lineGeo, lineMat));
+
+            scene.add(group);
+            constellationGroups[id] = group;
+        }
+
+        function buildHeartConstellation() {
+            const id = 'heartAyu';
+            const group = new THREE.Group();
+            const points = [];
+            const centerOffset = new THREE.Vector3(0, -2, 2);
+            const scale = 0.65;
+
+            for (let t = 0; t <= Math.PI * 2; t += 0.22) {
+                const x = 16 * Math.pow(Math.sin(t), 3);
+                const y = 13 * Math.cos(t) - 5 * Math.cos(2*t) - 2 * Math.cos(3*t) - Math.cos(4*t);
+                points.push(new THREE.Vector3(x * scale, y * scale, 0).add(centerOffset));
+            }
+            points.push(points[0].clone());
+
+            points.forEach((pos, index) => {
+                if(index === points.length - 1) return;
+                const starGeo = new THREE.BufferGeometry().setFromPoints([pos]);
+                const starMat = new THREE.PointsMaterial({
+                    color: new THREE.Color(constellationData.heartAyu.color),
+                    size: 7.0, 
+                    map: starTexture,
+                    transparent: true,
+                    opacity: 1.0,
+                    blending: THREE.AdditiveBlending,
+                    depthWrite: false
+                });
+                const starPoint = new THREE.Points(starGeo, starMat);
+                starPoint.userData = { constellationId: id };
+                group.add(starPoint);
+                starObjects.push(starPoint);
+            });
+
+            const lineMat = new THREE.LineBasicMaterial({
+                color: new THREE.Color(constellationData.heartAyu.color),
+                transparent: true,
+                opacity: 0.45,
+                blending: THREE.AdditiveBlending
+            });
+            const lineGeo = new THREE.BufferGeometry().setFromPoints(points);
+            group.add(new THREE.Line(lineGeo, lineMat));
+
+            scene.add(group);
+            constellationGroups[id] = group;
+        }
+
+        function onDocumentClick(event) {
+            mouse.x = (event.clientX / window.innerWidth) * 2 - 1;
+            mouse.y = -(event.clientY / window.innerHeight) * 2 + 1;
+
+            raycaster.setFromCamera(mouse, camera);
+            
+            let intersects = [];
+            starObjects.forEach(obj => {
+                const hits = raycaster.intersectObject(obj);
+                if(hits.length > 0) intersects.push(hits[0]);
+            });
+
+            if (intersects.length > 0) {
+                const cid = intersects[0].object.userData.constellationId;
+                showPanel(cid);
+                highlightConstellation(cid);
+            }
+        }
+
+        function highlightConstellation(activeId) {
+            Object.keys(constellationGroups).forEach(id => {
+                const group = constellationGroups[id];
+                group.children.forEach(child => {
+                    if (child.material) {
+                        child.material.opacity = (id === activeId) ? 1.0 : 0.08;
+                    }
+                });
+            });
+        }
+
+        function showPanel(id) {
+            const data = constellationData[id];
+            const panel = document.getElementById('info-panel');
+            const content = document.getElementById('panel-content');
+
+            let badge = data.isCustom ? `<span class="px-2 py-0.5 text-[9px] font-bold tracking-widest bg-rose-500 rounded-full text-white uppercase inline-block mb-2 animate-pulse">Core Singularity</span>` : '';
+
+            content.innerHTML = `
+                <div class="flex flex-col gap-1 text-left">
+                    ${badge}
+                    <h2 class="text-xl font-light tracking-wide">${data.name}</h2>
+                    <div class="w-full h-[1px] bg-white/10 my-2"></div>
+                    <p class="text-xs text-slate-300 leading-relaxed font-light">${data.info}</p>
+                </div>
+            `;
+            panel.classList.remove('opacity-0', 'translate-y-10');
+            panel.classList.add('opacity-100', 'translate-y-0');
+        }
+
+        function hidePanel() {
+            const panel = document.getElementById('info-panel');
+            panel.classList.remove('opacity-100', 'translate-y-0');
+            panel.classList.add('opacity-0', 'translate-y-10');
+
+            Object.keys(constellationGroups).forEach(id => {
+                const group = constellationGroups[id];
+                group.children.forEach(child => {
+                    if (child.material) {
+                        child.material.opacity = child instanceof THREE.Line ? 0.32 : 1.0;
+                    }
+                });
+            });
+        }
+
+        function onWindowResize() {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+        }
+
+        function animate() {
+            requestAnimationFrame(animate);
+            controls.update();
+
+            const time = Date.now() * 0.001;
+
+            Object.keys(constellationGroups).forEach((id) => {
+                if(id === 'heartAyu') {
+                    const pulse = 1 + Math.sin(time * 2) * 0.015;
+                    constellationGroups[id].scale.set(pulse, pulse, pulse);
+                } else {
+                    constellationGroups[id].rotation.y = time * 0.0002;
+                }
+            });
+
+            renderer.render(scene, camera);
+        }
+    </script>
+</body>
+</html>
